@@ -221,31 +221,116 @@ bool Board::is_square_attacked(Square s, Color by) const {
     return false;
 }
 
+// Pentru fiecare patrat: ce drepturi de rocada RAMAN daca o piesa pleaca de pe el
+// sau e capturata pe el. Regele pe e1 / e8 sterge ambele drepturi ale culorii lui,
+// o tura de pe colt sterge dreptul ei. Restul patratelor nu schimba nimic (15 = toti bitii).
+static int castling_mask(Square s) {
+    switch (s) {
+        case 4:  return 15 & ~(WHITE_OO | WHITE_OOO);  // e1
+        case 7:  return 15 & ~WHITE_OO;                // h1
+        case 0:  return 15 & ~WHITE_OOO;               // a1
+        case 60: return 15 & ~(BLACK_OO | BLACK_OOO);  // e8
+        case 63: return 15 & ~BLACK_OO;                // h8
+        case 56: return 15 & ~BLACK_OOO;               // a8
+        default: return 15;
+    }
+}
+
 void Board::make_move(const Move& m) {
-    // TODO: aplica mutarea pe tabla.
-    //  1. Salveaza in `history` un UndoInfo cu starea curenta
-    //     (piesa capturata, castling, ep_square, halfmove_clock).
-    //  2. Muta piesa from -> to. Cazuri speciale:
-    //     - FLAG_EN_PASSANT: pionul capturat NU e pe `to`, ci in spatele lui.
-    //     - FLAG_CASTLE: muta si tura.
-    //     - promotion: pune piesa noua in loc de pion.
-    //  3. Actualizeaza ep_square (doar dupa FLAG_DOUBLE_PUSH), drepturile de rocada
-    //     (daca s-a miscat/capturat regele sau o tura), halfmove_clock, fullmove_number.
-    //  4. Schimba `side`.
+    Piece moving = squares[m.from];
+    Color us = side;
+
+    // Patratul din spatele lui `to` (din perspectiva celui care muta):
+    // acolo sta pionul capturat la en passant, si acolo e noul ep_square dupa un pas dublu.
+    Square behind = (us == WHITE) ? m.to - 8 : m.to + 8;
+
+    // 1. Salvam starea ca s-o putem reface in unmake_move.
     UndoInfo u;
     u.move = m;
-    u.captured = squares[m.to];
+    u.captured = (m.flags & FLAG_EN_PASSANT) ? squares[behind] : squares[m.to];
     u.castling = castling;
     u.ep_square = ep_square;
     u.halfmove_clock = halfmove_clock;
     history.push_back(u);
+
+    // 2. Mutam piesa.
+    if (m.flags & FLAG_EN_PASSANT) squares[behind] = EMPTY;
+
+    squares[m.to] = (m.promotion != NO_PIECE_TYPE) ? make_piece(us, m.promotion) : moving;
+    squares[m.from] = EMPTY;
+
+    if (m.flags & FLAG_CASTLE) {
+        // Regele a mers doua patrate; tura sare peste el.
+        // Rocada mica: tura de pe h -> f. Rocada mare: tura de pe a -> d.
+        Square rook_from, rook_to;
+        if (file_of(m.to) == 6) {  // g1 / g8
+            rook_from = m.to + 1;
+            rook_to = m.to - 1;
+        } else {                   // c1 / c8
+            rook_from = m.to - 2;
+            rook_to = m.to + 1;
+        }
+        squares[rook_to] = squares[rook_from];
+        squares[rook_from] = EMPTY;
+    }
+
+    // 3. Actualizam restul starii.
+    ep_square = (m.flags & FLAG_DOUBLE_PUSH) ? behind : NO_SQUARE;
+
+    castling &= castling_mask(m.from) & castling_mask(m.to);
+
+    if (type_of(moving) == PAWN || u.captured != EMPTY)
+        halfmove_clock = 0;
+    else
+        halfmove_clock++;
+
+    if (us == BLACK) fullmove_number++;
+
+    // 4. Schimbam partea la mutare.
+    side = opposite(us);
 }
 
 void Board::unmake_move() {
-    // TODO: exact inversul lui make_move, folosind ultimul UndoInfo din `history`.
     if (history.empty()) return;
     UndoInfo u = history.back();
     history.pop_back();
+    const Move& m = u.move;
+
+    // 1. Partea care a mutat e cea de dinainte. Ultima mutare a negrului
+    //    crescuse fullmove_number, asa ca il scadem la loc.
+    side = opposite(side);
+    Color us = side;
+    if (us == BLACK) fullmove_number--;
+
+    // 2. Mutam piesa inapoi. La promovare, pe `from` revine un pion, nu piesa noua.
+    Piece moved = squares[m.to];
+    squares[m.from] = (m.promotion != NO_PIECE_TYPE) ? make_piece(us, PAWN) : moved;
+
+    // 3. Punem la loc piesa capturata. La en passant ea sta in spatele lui `to`,
+    //    iar `to` ramane gol.
+    if (m.flags & FLAG_EN_PASSANT) {
+        Square behind = (us == WHITE) ? m.to - 8 : m.to + 8;
+        squares[behind] = u.captured;
+        squares[m.to] = EMPTY;
+    } else {
+        squares[m.to] = u.captured;  // EMPTY daca nu a fost captura
+    }
+
+    // 4. La rocada mutam si tura inapoi (aceleasi patrate ca in make_move).
+    if (m.flags & FLAG_CASTLE) {
+        Square rook_from, rook_to;
+        if (file_of(m.to) == 6) {
+            rook_from = m.to + 1;
+            rook_to = m.to - 1;
+        } else {
+            rook_from = m.to - 2;
+            rook_to = m.to + 1;
+        }
+        squares[rook_from] = squares[rook_to];
+        squares[rook_to] = EMPTY;
+    }
+
+    // 5. Restul starii vine direct din UndoInfo.
     castling = u.castling;
     ep_square = u.ep_square;
     halfmove_clock = u.halfmove_clock;
