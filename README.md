@@ -7,8 +7,8 @@ A chess engine written in C++, built step by step.
 - [x] Board representation (mailbox, 64 squares)
 - [x] FEN parsing and printing
 - [x] Square attack detection
-- [ ] Make / unmake move
-- [ ] Move generation (verified with perft)
+- [x] Make / unmake move
+- [x] Move generation (verified with perft)
 - [ ] UCI protocol
 - [ ] Search (alpha-beta, iterative deepening, quiescence)
 - [ ] Evaluation
@@ -17,13 +17,21 @@ A chess engine written in C++, built step by step.
 
 Requires g++ with C++14 support.
 
+Windows:
+
 ```
 build.bat
 ```
 
+Linux:
+
+```
+./build.sh
+```
+
 ## Usage
 
-Run `chess.exe` and type commands:
+Run `chess.exe` (Windows) or `./chess` (Linux) and type commands:
 
 | Command | Description |
 |---|---|
