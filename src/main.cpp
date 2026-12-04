@@ -7,6 +7,21 @@
 #include "movegen.h"
 #include "perft.h"
 
+// Transforma o mutare in format UCI ("e2e4", "e7e8q") intr-un Move.
+// O cautam printre mutarile legale, asa ca flag-urile (captura, en passant,
+// rocada) vin gata completate de generator. Intoarce false daca mutarea nu e legala.
+static bool parse_uci_move(Board& board, const std::string& text, Move& out) {
+    MoveList list;
+    generate_legal_moves(board, list);
+    for (int i = 0; i < list.count; i++) {
+        if (list.moves[i].to_uci() == text) {
+            out = list.moves[i];
+            return true;
+        }
+    }
+    return false;
+}
+
 // Bucla de comenzi. Accepta cateva comenzi de depanare si, de la inceput,
 // partea minima din protocolul UCI ca sa poti conecta engine-ul la un GUI.
 int main() {
@@ -26,20 +41,35 @@ int main() {
         } else if (cmd == "isready") {
             std::cout << "readyok\n";
         } else if (cmd == "position") {
-            // position startpos
-            // position fen <fen>
-            // TODO (Etapa 2): suport pentru "... moves e2e4 e7e5"
-            std::string type;
+            // position startpos [moves e2e4 e7e5 ...]
+            // position fen <fen> [moves e2e4 e7e5 ...]
+            std::string type, token;
             ss >> type;
+            bool ok = false;
             if (type == "startpos") {
-                board.set_fen(START_FEN);
+                ok = board.set_fen(START_FEN);
+                ss >> token;  // "moves", daca urmeaza mutari
             } else if (type == "fen") {
-                std::string fen, part;
-                for (int i = 0; i < 6 && ss >> part; i++) {
-                    if (part == "moves") break;
-                    fen += (i ? " " : "") + part;
+                // FEN-ul tine pana la "moves" sau pana la sfarsitul liniei.
+                std::string fen;
+                while (ss >> token && token != "moves") fen += (fen.empty() ? "" : " ") + token;
+                ok = board.set_fen(fen);
+                if (!ok) std::cout << "FEN invalid\n";
+            } else {
+                std::cout << "Folosire: position startpos|fen <fen> [moves ...]\n";
+            }
+
+            // Jucam mutarile pe rand. La prima mutare ilegala ne oprim.
+            if (ok && token == "moves") {
+                std::string text;
+                while (ss >> text) {
+                    Move m;
+                    if (!parse_uci_move(board, text, m)) {
+                        std::cout << "Mutare ilegala: " << text << "\n";
+                        break;
+                    }
+                    board.make_move(m);
                 }
-                if (!board.set_fen(fen)) std::cout << "FEN invalid\n";
             }
         } else if (cmd == "go") {
             // TODO (Etapa 3): cautare. Deocamdata alege prima mutare legala.
