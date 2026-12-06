@@ -6,6 +6,8 @@
 #include "board.h"
 #include "movegen.h"
 #include "perft.h"
+#include "evaluate.h"
+#include "search.h"
 
 // Transforma o mutare in format UCI ("e2e4", "e7e8q") intr-un Move.
 // O cautam printre mutarile legale, asa ca flag-urile (captura, en passant,
@@ -71,11 +73,32 @@ int main() {
                     board.make_move(m);
                 }
             }
+        } else if (cmd == "ucinewgame") {
+            board.set_fen(START_FEN);
         } else if (cmd == "go") {
-            // TODO (Etapa 3): cautare. Deocamdata alege prima mutare legala.
-            MoveList list;
-            generate_legal_moves(board, list);
-            std::cout << "bestmove " << (list.count ? list.moves[0].to_uci() : "0000") << "\n";
+            // go [depth N] [movetime ms] [wtime ms] [btime ms] [winc ms] [binc ms] [movestogo N]
+            SearchLimits limits;
+            std::string key;
+            while (ss >> key) {
+                if (key == "depth") ss >> limits.depth;
+                else if (key == "movetime") ss >> limits.movetime;
+                else if (key == "wtime") ss >> limits.wtime;
+                else if (key == "btime") ss >> limits.btime;
+                else if (key == "winc") ss >> limits.winc;
+                else if (key == "binc") ss >> limits.binc;
+                else if (key == "movestogo") ss >> limits.movestogo;
+            }
+            // Fara nicio limita (ex: "go" sau "go infinite") am cauta la nesfarsit,
+            // pentru ca deocamdata nu putem citi "stop" in timpul cautarii.
+            // Asa ca punem o limita implicita de 5 secunde.
+            bool has_limit = limits.depth != SearchLimits().depth || limits.movetime >= 0 ||
+                             limits.wtime >= 0 || limits.btime >= 0;
+            if (!has_limit) limits.movetime = 5000;
+
+            Move best = search(board, limits);
+            std::cout << "bestmove " << (best.from != NO_SQUARE ? best.to_uci() : "0000") << "\n";
+        } else if (cmd == "eval") {
+            std::cout << "Evaluare (pentru cel la mutare): " << evaluate(board) << " cp\n";
         } else if (cmd == "d") {
             board.print();
         } else if (cmd == "moves") {

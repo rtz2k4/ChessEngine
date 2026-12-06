@@ -9,9 +9,9 @@ A chess engine written in C++, built step by step.
 - [x] Square attack detection
 - [x] Make / unmake move
 - [x] Move generation (verified with perft)
-- [ ] UCI protocol
-- [ ] Search (alpha-beta, iterative deepening, quiescence)
-- [ ] Evaluation
+- [x] UCI protocol
+- [x] Search (alpha-beta, iterative deepening, quiescence)
+- [x] Evaluation (material + piece-square tables)
 
 ## Build
 
@@ -40,5 +40,7 @@ Run `chess.exe` (Windows) or `./chess` (Linux) and type commands:
 | `moves` | List legal moves |
 | `perft <depth>` | Count leaf nodes, per root move |
 | `perftsuite` | Run the standard perft test positions |
-| `uci`, `isready`, `go` | Basic UCI commands |
+| `eval` | Static evaluation for the side to move |
+| `go depth N` / `go movetime <ms>` / `go wtime .. btime ..` | Search and print the best move |
+| `uci`, `isready`, `ucinewgame` | UCI handshake |
 | `quit` | Exit |
