@@ -20,6 +20,76 @@ Board::Board() {
 }
 
 // ---------------------------------------------------------------------------
+// Hashing Zobrist. Fiecare "ingredient" al pozitiei primeste un numar aleator
+// de 64 de biti: fiecare piesa pe fiecare patrat, "negrul la mutare", fiecare
+// combinatie de rocade, fiecare coloana de en passant. Hash-ul pozitiei e XOR
+// intre numerele ingredientelor prezente. Avantajul: cand muti o piesa nu
+// recalculezi tot, ci doar faci XOR cu cheia veche (o scoti) si cu cea noua
+// (o adaugi), pentru ca x ^ k ^ k == x.
+// ---------------------------------------------------------------------------
+
+struct ZobristKeys {
+    uint64_t piece[12][64];
+    uint64_t black_to_move;
+    uint64_t castling[16];
+    uint64_t ep_file[8];
+
+    ZobristKeys() {
+        // Generator pseudo-aleator simplu (splitmix64) cu seed fix, ca hash-urile
+        // sa fie aceleasi la fiecare rulare (util la depanare).
+        uint64_t seed = 0x9E3779B97F4A7C15ULL;
+        auto next = [&seed]() {
+            uint64_t z = (seed += 0x9E3779B97F4A7C15ULL);
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+            return z ^ (z >> 31);
+        };
+        for (int p = 0; p < 12; p++)
+            for (int s = 0; s < 64; s++) piece[p][s] = next();
+        black_to_move = next();
+        for (int i = 0; i < 16; i++) castling[i] = next();
+        for (int f = 0; f < 8; f++) ep_file[f] = next();
+    }
+};
+
+static const ZobristKeys ZOBRIST;
+
+// En passant intra in hash doar daca cel la mutare chiar are un pion care poate
+// captura pe ep_square. Altfel, pozitia dupa e2e4 (cu ep pe e3) ar parea diferita
+// de aceeasi pozitie aparuta mai tarziu fara ep, si am rata repetitii.
+static uint64_t ep_key(const Board& b) {
+    if (b.ep_square == NO_SQUARE) return 0;
+    int f = file_of(b.ep_square);
+    // Pionii care ar putea captura stau langa pionul care tocmai a avansat dublu.
+    Square pushed = (b.side == WHITE) ? b.ep_square - 8 : b.ep_square + 8;
+    Piece our_pawn = make_piece(b.side, PAWN);
+    if ((f > 0 && b.squares[pushed - 1] == our_pawn) || (f < 7 && b.squares[pushed + 1] == our_pawn))
+        return ZOBRIST.ep_file[f];
+    return 0;
+}
+
+uint64_t Board::compute_hash() const {
+    uint64_t h = 0;
+    for (int s = 0; s < 64; s++)
+        if (squares[s] != EMPTY) h ^= ZOBRIST.piece[squares[s]][s];
+    if (side == BLACK) h ^= ZOBRIST.black_to_move;
+    h ^= ZOBRIST.castling[castling];
+    h ^= ep_key(*this);
+    return h;
+}
+
+bool Board::is_repetition() const {
+    // history[i].hash e pozitia de dinainte de mutarea i. Pozitiile cu acelasi
+    // jucator la mutare sunt la 2, 4, 6... semimutari in urma. Ne oprim la ultima
+    // mutare ireversibila (captura sau mutare de pion, cand halfmove_clock a
+    // devenit 0): pozitiile de dinaintea ei nu se mai pot repeta.
+    int n = (int)history.size();
+    for (int i = n - 2; i >= 0 && i >= n - halfmove_clock; i -= 2)
+        if (history[i].hash == hash) return true;
+    return false;
+}
+
+// ---------------------------------------------------------------------------
 // FEN
 // ---------------------------------------------------------------------------
 
@@ -79,6 +149,7 @@ bool Board::set_fen(const std::string& fen) {
 
     b.halfmove_clock = half;
     b.fullmove_number = full;
+    b.hash = b.compute_hash();
 
     *this = b;
     return true;
@@ -139,7 +210,7 @@ bool Board::in_check(Color c) const {
 }
 
 // ---------------------------------------------------------------------------
-// TODO (Etapa 1): functiile de mai jos sunt doar schelet.
+// Atacuri, make_move / unmake_move
 // ---------------------------------------------------------------------------
 
 static bool on_board(int file, int rank) {
@@ -251,12 +322,24 @@ void Board::make_move(const Move& m) {
     u.castling = castling;
     u.ep_square = ep_square;
     u.halfmove_clock = halfmove_clock;
+    u.hash = hash;
     history.push_back(u);
 
-    // 2. Mutam piesa.
+    // Scoatem din hash en passant-ul si rocadele vechi; le adaugam pe cele noi la final.
+    hash ^= ep_key(*this);
+    hash ^= ZOBRIST.castling[castling];
+
+    // 2. Mutam piesa (si actualizam hash-ul pentru fiecare piesa care se misca).
+    Piece placed = (m.promotion != NO_PIECE_TYPE) ? make_piece(us, m.promotion) : moving;
+    Square captured_sq = (m.flags & FLAG_EN_PASSANT) ? behind : m.to;
+
+    if (u.captured != EMPTY) hash ^= ZOBRIST.piece[u.captured][captured_sq];
+    hash ^= ZOBRIST.piece[moving][m.from];
+    hash ^= ZOBRIST.piece[placed][m.to];
+
     if (m.flags & FLAG_EN_PASSANT) squares[behind] = EMPTY;
 
-    squares[m.to] = (m.promotion != NO_PIECE_TYPE) ? make_piece(us, m.promotion) : moving;
+    squares[m.to] = placed;
     squares[m.from] = EMPTY;
 
     if (m.flags & FLAG_CASTLE) {
@@ -270,7 +353,9 @@ void Board::make_move(const Move& m) {
             rook_from = m.to - 2;
             rook_to = m.to + 1;
         }
-        squares[rook_to] = squares[rook_from];
+        Piece rook = squares[rook_from];
+        hash ^= ZOBRIST.piece[rook][rook_from] ^ ZOBRIST.piece[rook][rook_to];
+        squares[rook_to] = rook;
         squares[rook_from] = EMPTY;
     }
 
@@ -288,6 +373,12 @@ void Board::make_move(const Move& m) {
 
     // 4. Schimbam partea la mutare.
     side = opposite(us);
+
+    // 5. Adaugam in hash starea noua: cine muta, rocadele, en passant-ul
+    //    (ep_key depinde de `side`, de aceea vine dupa schimbarea partii).
+    hash ^= ZOBRIST.black_to_move;
+    hash ^= ZOBRIST.castling[castling];
+    hash ^= ep_key(*this);
 }
 
 void Board::unmake_move() {
@@ -330,8 +421,9 @@ void Board::unmake_move() {
         squares[rook_to] = EMPTY;
     }
 
-    // 5. Restul starii vine direct din UndoInfo.
+    // 5. Restul starii vine direct din UndoInfo, inclusiv hash-ul.
     castling = u.castling;
     ep_square = u.ep_square;
     halfmove_clock = u.halfmove_clock;
+    hash = u.hash;
 }

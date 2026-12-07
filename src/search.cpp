@@ -121,6 +121,12 @@ static int quiescence(Board& b, int alpha, int beta, int ply) {
 // ---------------------------------------------------------------------------
 
 static int negamax(Board& b, int depth, int alpha, int beta, int ply) {
+    // Repetitie = remiza. Tratam deja PRIMA repetare ca remiza (nu asteptam a treia):
+    // daca o pozitie se repeta o data, cine vrea remiza o poate repeta din nou,
+    // asa ca nu are rost sa cautam mai departe. Asa motorul evita repetitiile
+    // cand e in avantaj si le cauta cand e in dezavantaj.
+    if (b.is_repetition()) return 0;
+
     bool in_check = b.in_check(b.side);
 
     // Extensie de sah: nu ne oprim cand regele e in sah, altfel quiescence

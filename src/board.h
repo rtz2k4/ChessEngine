@@ -15,6 +15,7 @@ struct UndoInfo {
     int castling;
     Square ep_square;
     int halfmove_clock;
+    uint64_t hash;  // hash-ul pozitiei de DINAINTE de mutare
 };
 
 // Reprezentare "mailbox": un array de 64 de patrate.
@@ -28,7 +29,19 @@ public:
     int halfmove_clock = 0;      // pentru regula celor 50 de mutari
     int fullmove_number = 1;
 
+    // Hash Zobrist: un numar de 64 de biti care identifica pozitia (piese, cine
+    // muta, rocade, en passant). Doua pozitii identice au acelasi hash. Il tinem
+    // la zi incremental in make_move / unmake_move.
+    uint64_t hash = 0;
+
     Board();
+
+    // Calculeaza hash-ul de la zero. Folosit de set_fen si pentru verificari.
+    uint64_t compute_hash() const;
+
+    // True daca pozitia curenta a mai aparut in partida (inclusiv in mutarile
+    // jucate prin "position ... moves") sau in linia cautata acum.
+    bool is_repetition() const;
 
     bool set_fen(const std::string& fen);  // false daca FEN-ul e invalid
     std::string get_fen() const;
@@ -36,11 +49,9 @@ public:
 
     Square find_king(Color c) const;
 
-    // ---- TODO: de implementat de tine (Etapa 1) ----
     bool is_square_attacked(Square s, Color by) const;
     void make_move(const Move& m);
     void unmake_move();
-    // ------------------------------------------------
 
     bool in_check(Color c) const;
 
