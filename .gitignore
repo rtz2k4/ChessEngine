@@ -3,3 +3,6 @@
 build/
 .vscode/
 chess
+tools/out/
+fastchess/
+config.json
