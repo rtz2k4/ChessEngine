@@ -8,6 +8,9 @@
 #include "perft.h"
 #include "evaluate.h"
 #include "search.h"
+#include "tt.h"
+
+static const int DEFAULT_HASH_MB = 64;
 
 // Transforma o mutare in format UCI ("e2e4", "e7e8q") intr-un Move.
 // O cautam printre mutarile legale, asa ca flag-urile (captura, en passant,
@@ -29,6 +32,7 @@ static bool parse_uci_move(Board& board, const std::string& text, Move& out) {
 int main() {
     Board board;
     board.set_fen(START_FEN);
+    tt_resize(DEFAULT_HASH_MB);
 
     std::string line;
     while (std::getline(std::cin, line)) {
@@ -39,7 +43,19 @@ int main() {
         if (cmd == "uci") {
             std::cout << "id name ChessEngine\n";
             std::cout << "id author Numele Tau\n";
+            std::cout << "option name Hash type spin default " << DEFAULT_HASH_MB << " min 1 max 4096\n";
             std::cout << "uciok\n";
+        } else if (cmd == "setoption") {
+            // setoption name Hash value 128  -> marimea tabelei de transpozitie, in MB
+            std::string word, name, value;
+            while (ss >> word) {
+                if (word == "name") ss >> name;
+                else if (word == "value") ss >> value;
+            }
+            if (name == "Hash" && !value.empty()) {
+                int mb = std::atoi(value.c_str());
+                if (mb >= 1 && mb <= 4096) tt_resize(mb);
+            }
         } else if (cmd == "isready") {
             std::cout << "readyok\n";
         } else if (cmd == "position") {
@@ -75,6 +91,7 @@ int main() {
             }
         } else if (cmd == "ucinewgame") {
             board.set_fen(START_FEN);
+            tt_clear();  // pozitiile din partida veche nu mai sunt utile
         } else if (cmd == "go") {
             // go [depth N] [movetime ms] [wtime ms] [btime ms] [winc ms] [binc ms] [movestogo N]
             SearchLimits limits;
